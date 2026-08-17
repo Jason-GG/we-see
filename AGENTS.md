@@ -59,29 +59,29 @@ Package groups: [packages/README.md](packages/README.md).
 ## Commands
 
 ```sh
-pnpm install            # pnpm workspaces, node ^22.19 || >=24
-pnpm run clean           # remove build outputs and safe residue from deleted packages
-pnpm run test           # vitest unit tests
-pnpm run test:coverage  # CI coverage gate: per-file 100% on packages/*/*/src
-pnpm run test:e2e       # real-API tests; self-skip without DEEPSEEK_API_KEY
-pnpm run test:snapshot  # keyless ACP/headless replay vs expected outputs; filter: -t <name>
-pnpm run test:snapshot:record  # re-record expected outputs (needs key)
-pnpm run typecheck
-pnpm run lint
-pnpm run duplication    # cross-file TypeScript clone detection
-pnpm run build          # tsc emits lib/types, tsdown bundles runtime
-pnpm run hygiene        # knip + publint + workspace constraints + NodeNext consumer check
-pnpm run check:windows-wine  # ONLY when diagnosing a known Windows failure (needs wine); CI owns this signal
-pnpm run doc-sync       # all documentation gates; leaf list in scripts/run-gates.ts
-pnpm run website:build  # VitePress build (doubles as dead-link check)
-pnpm dsh --profile headless "task"  # run one task from source (needs DEEPSEEK_API_KEY)
-pnpm run demo:cordis    # the agent modifies its own runtime (needs key)
-pnpm run demo:acp       # ACP automation server (needs DEEPSEEK_API_KEY)
+npm install             # npm workspaces, node ^22.19 || >=24
+npm run clean           # remove build outputs and safe residue from deleted packages
+npm run test            # vitest unit tests
+npm run test:coverage   # CI coverage gate: per-file 100% on packages/*/*/src
+npm run test:e2e        # real-API tests; self-skip without DEEPSEEK_API_KEY
+npm run test:snapshot   # keyless ACP/headless replay vs expected outputs; filter: -t <name>
+npm run test:snapshot:record  # re-record expected outputs (needs key)
+npm run typecheck
+npm run lint
+npm run duplication     # cross-file TypeScript clone detection
+npm run build           # tsc emits lib/types, tsdown bundles runtime
+npm run hygiene         # knip + publint + workspace constraints + NodeNext consumer check
+npm run check:windows-wine  # ONLY when diagnosing a known Windows failure (needs wine); CI owns this signal
+npm run doc-sync        # all documentation gates; leaf list in scripts/run-gates.ts
+npm run website:build   # VitePress build (doubles as dead-link check)
+npm run dsh -- --profile headless "task"  # run one task from source (needs DEEPSEEK_API_KEY)
+npm run demo:cordis     # the agent modifies its own runtime (needs key)
+npm run demo:acp        # ACP automation server (needs DEEPSEEK_API_KEY)
 ```
 
 ### Host sandbox failures
 
-When required `gh`, `pnpm`, build, test, or generator commands fail because the agent sandbox blocks credentials, network, IPC, file watching, or nested `sandbox-exec`, retry unchanged with the narrowest host escalation before diagnosing authentication or project failure. Require sandbox evidence; never bypass genuine test failures or the product sandbox under test.
+When required `gh`, `npm`, build, test, or generator commands fail because the agent sandbox blocks credentials, network, IPC, file watching, or nested `sandbox-exec`, retry unchanged with the narrowest host escalation before diagnosing authentication or project failure. Require sandbox evidence; never bypass genuine test failures or the product sandbox under test.
 
 ### Run relevant checks locally
 
@@ -146,4 +146,4 @@ Docs accompany every code change: update affected README and JSDoc contracts tog
 
 ## Vendoring policy
 
-`vendor/` packages are pinned source copies (manifest with upstream SHAs in [vendor/README.md](vendor/README.md)). Update via the sync procedure there; re-apply or retire the logged local modifications; rerun `pnpm run test && pnpm run build`.
+`vendor/` packages are pinned source copies (manifest with upstream SHAs in [vendor/README.md](vendor/README.md)). Update via the sync procedure there; re-apply or retire the logged local modifications; rerun `npm run test && npm run build`.

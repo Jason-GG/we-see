@@ -1,18 +1,18 @@
 /**
- * Verify that pnpm-lock.yaml resolves every vendored package name to its
- * workspace `link:` — never a registry copy. `linkWorkspacePackages: true`
- * (pnpm-workspace.yaml) makes matching upstream semver ranges resolve to the
- * pinned vendored sources; a registry copy of the same name coexisting with
- * the vendored one silently forks the framework layer (vendor/README.md).
+ * Verify that package-lock.json resolves every vendored package name to its
+ * workspace link — never a registry copy. npm links any workspace member whose
+ * name and version satisfy the dependency specifier, so the workspace manifests
+ * reference every vendored member with `*`; a registry copy of the same name
+ * coexisting with the vendored one silently forks the framework layer
+ * (vendor/README.md).
  */
 import { readdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import * as yaml from 'js-yaml'
 
 const root = resolve(import.meta.dirname, '..')
 
-async function vendoredNames(): Promise<Set<string>> {
-  const names = new Set<string>()
+async function vendoredNames(): Promise<Map<string, string>> {
+  const names = new Map<string, string>()
   for (const entry of await readdir(join(root, 'vendor'), { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
     let manifest: { name?: string }
@@ -21,47 +21,50 @@ async function vendoredNames(): Promise<Set<string>> {
     } catch {
       continue // not a package directory (e.g. vendor/README.md siblings)
     }
-    if (manifest.name !== undefined) names.add(manifest.name)
+    if (manifest.name !== undefined) names.set(manifest.name, entry.name)
   }
   return names
 }
 
-interface Lockfile {
-  importers?: Record<string, Record<string, unknown>>
-  packages?: Record<string, unknown>
-  snapshots?: Record<string, unknown>
+interface LockEntry {
+  resolved?: string
+  link?: boolean
+  dev?: boolean
 }
 
 const names = await vendoredNames()
 if (names.size === 0) throw new Error('verify-vendored-links: no vendored package manifests found under vendor/')
-const lockfile = yaml.load(await readFile(join(root, 'pnpm-lock.yaml'), 'utf8')) as Lockfile
+const lockfile = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8')) as { packages?: Record<string, LockEntry> }
+const packages = lockfile.packages ?? {}
 
 const violations: string[] = []
 
-// Importer resolutions: every dependency entry naming a vendored package must
-// resolve to a link:, or the build silently uses a registry copy.
-for (const [importer, sections] of Object.entries(lockfile.importers ?? {})) {
-  for (const [section, dependencies] of Object.entries(sections)) {
-    if (typeof dependencies !== 'object' || dependencies === null) continue
-    for (const [dependency, entry] of Object.entries(dependencies as Record<string, { version?: string }>)) {
-      if (!names.has(dependency)) continue
-      const version = entry.version ?? ''
-      if (!version.startsWith('link:')) {
-        violations.push(`${importer} ${section}.${dependency} resolves to ${JSON.stringify(version)} (expected link:)`)
-      }
-    }
+// Every vendored name must resolve to a workspace link at the root install
+// path, and must never appear as a registry copy.
+for (const [name, directory] of names) {
+  const key = `node_modules/${name}`
+  const entry = packages[key]
+  if (entry === undefined) {
+    violations.push(`${name} has no root install entry ${key}`)
+    continue
+  }
+  if (entry.link !== true) {
+    violations.push(`${name} resolves to ${JSON.stringify(entry.resolved)} (expected a workspace link)`)
+  } else if (entry.resolved !== `vendor/${directory}`) {
+    violations.push(`${name} links to ${JSON.stringify(entry.resolved)} (expected vendor/${directory})`)
   }
 }
 
-// Package/snapshot keys: a registry copy materializes as a `<name>@<version>`
-// key; vendored names must never appear there at all.
-for (const section of ['packages', 'snapshots'] as const) {
-  for (const key of Object.keys(lockfile[section] ?? {})) {
-    const atIndex = key.lastIndexOf('@')
-    if (atIndex <= 0) continue
-    const packageName = key.slice(0, atIndex)
-    if (names.has(packageName)) violations.push(`${section} entry ${key} is a registry copy of a vendored package`)
-  }
+// A registry copy materializes as a key under a nested node_modules whose
+// entry lacks the workspace link marker; vendored names must never appear
+// there.
+for (const [key, entry] of Object.entries(packages)) {
+  if (entry.link === true) continue
+  const marker = 'node_modules/'
+  const at = key.lastIndexOf(marker)
+  if (at < 0) continue
+  const name = key.slice(at + marker.length)
+  if (names.has(name)) violations.push(`package-lock.json entry ${key} is a registry copy of vendored package ${name}`)
 }
 
 if (violations.length > 0) {

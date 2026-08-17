@@ -383,14 +383,15 @@ function checkRepositoryVersion(): string[] {
 const dependencySections = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const
 
 /**
- * Require the `workspace:` protocol for every reference to a workspace member.
+ * Require `*` for every reference to a workspace member.
  *
- * A hand-written range says nothing about the version the workspace actually
- * carries, and `pnpm pack` leaves it alone: `^0.0.1` published from version
- * `0.0.2` names a version that does not exist. The protocol makes pack
- * substitute the member's real version, so no release step rewrites ranges.
+ * npm has no `workspace:` protocol and no pack-time range substitution, so a
+ * hand-written semver range would silently fall through to a registry copy
+ * whenever the workspace member's version does not satisfy it. `*` always
+ * links the matching-name workspace member; the release pipeline substitutes
+ * the member's real version when it stages a tarball.
  * @param manifests - every workspace manifest.
- * @returns One error per reference that names a workspace member without the protocol.
+ * @returns One error per reference that names a workspace member without `*`.
  */
 function checkWorkspaceProtocol(manifests: readonly WorkspaceManifest[]): string[] {
   const members = new Set(manifests.map(entry => entry.manifest.name).filter(name => name !== undefined))
@@ -398,8 +399,8 @@ function checkWorkspaceProtocol(manifests: readonly WorkspaceManifest[]): string
   for (const { dir, manifest } of manifests) {
     for (const section of dependencySections) {
       for (const [name, range] of Object.entries(manifest[section] ?? {})) {
-        if (!members.has(name) || range.startsWith('workspace:')) continue
-        errors.push(`${manifest.name ?? dir}: ${section}.${name} must use the workspace: protocol, got ${range}`)
+        if (!members.has(name) || range === '*') continue
+        errors.push(`${manifest.name ?? dir}: ${section}.${name} must reference the workspace member with *, got ${range}`)
       }
     }
   }

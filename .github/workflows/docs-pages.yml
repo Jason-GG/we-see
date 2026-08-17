@@ -7,8 +7,8 @@ on:
       - '.github/workflows/docs-pages.yml'
       - 'docs/**'
       - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
+      - 'package-lock.json'
+      - 'package.json'
       - 'scripts/project-doc-site.ts'
       - 'scripts/project-doc-site.spec.ts'
       - 'website/**'
@@ -36,15 +36,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: pnpm/action-setup@v4
-
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.PRIMARY_NODE_VERSION }}
-          cache: pnpm
+          cache: npm
 
       - name: Install (immutable)
-        run: pnpm install --frozen-lockfile
+        run: npm ci
 
       - name: Configure Pages
         id: pages
@@ -53,7 +51,7 @@ jobs:
       - name: Verify and build documentation
         env:
           DOCS_BASE: ${{ steps.pages.outputs.base_path }}/
-        run: pnpm run doc-sync
+        run: npm run doc-sync
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5

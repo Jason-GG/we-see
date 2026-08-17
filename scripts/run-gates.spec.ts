@@ -140,7 +140,7 @@ describe('Oxlint gate', () => {
 
     expect(subject).toMatchObject({
       id: 'lint',
-      displayCommand: 'pnpm run lint:contracts-ready',
+      displayCommand: 'npm run lint:contracts-ready',
       command: process.execPath,
       args: ['/private/pnpm.cjs', 'run', 'lint:contracts-ready'],
     })
@@ -152,7 +152,7 @@ describe('Oxlint gate', () => {
 
     expect(subject).toMatchObject({
       id: 'lint',
-      displayCommand: 'DSH_OXLINT_THREADS=4 pnpm run lint:contracts-ready',
+      displayCommand: 'DSH_OXLINT_THREADS=4 npm run lint:contracts-ready',
       command: process.execPath,
       args: ['/private/pnpm.cjs', 'run', 'lint:contracts-ready'],
     })
@@ -165,7 +165,7 @@ describe('Typert contract preparation', () => {
       withPnpmEntrypoint(() => gatesForMode('ci-primary')))
 
     expect(subject.find(item => item.id === 'typert-contracts')).toMatchObject({
-      displayCommand: 'pnpm run build:lib:host',
+      displayCommand: 'npm run build:lib:host',
       args: ['/private/pnpm.cjs', 'run', 'build:lib:host'],
     })
     for (const [id, script] of [
@@ -174,7 +174,7 @@ describe('Typert contract preparation', () => {
       ['doc-typecheck', 'doc-typecheck:contracts-ready'],
     ] as const) {
       expect(subject.find(item => item.id === id)).toMatchObject({
-        displayCommand: `pnpm run ${script}`,
+        displayCommand: `npm run ${script}`,
         args: ['/private/pnpm.cjs', 'run', script],
         needs: ['typert-contracts'],
       })
@@ -190,11 +190,11 @@ describe('Typert contract preparation', () => {
     const subject = withPnpmEntrypoint(() => gatesForMode('ci-consumers'))
 
     expect(subject.find(item => item.id === 'lint-and-duplication')).toMatchObject({
-      displayCommand: 'pnpm run check:ci:lint:contracts-ready',
+      displayCommand: 'npm run check:ci:lint:contracts-ready',
       args: ['/private/pnpm.cjs', 'run', 'check:ci:lint:contracts-ready'],
     })
     expect(subject.find(item => item.id === 'doc-typecheck')).toMatchObject({
-      displayCommand: 'pnpm run doc-typecheck:contracts-ready',
+      displayCommand: 'npm run doc-typecheck:contracts-ready',
       args: ['/private/pnpm.cjs', 'run', 'doc-typecheck:contracts-ready'],
     })
   })
@@ -203,7 +203,7 @@ describe('Typert contract preparation', () => {
     const docTypecheck = withPnpmEntrypoint(() =>
       gatesForMode('doc-sync').find(item => item.id === 'doc-typecheck'))
 
-    expect(docTypecheck?.displayCommand).toBe('pnpm run doc-typecheck')
+    expect(docTypecheck?.displayCommand).toBe('npm run doc-typecheck')
   })
 })
 
@@ -274,7 +274,7 @@ describe('Node 24 lane ownership', () => {
       ]),
     )
     expect(subject.find(item => item.id === 'web-snapshot')).toMatchObject({
-      displayCommand: 'DSH_SNAPSHOT=replay pnpm run test:web:built',
+      displayCommand: 'DSH_SNAPSHOT=replay npm run test:web:built',
       env: { DSH_SNAPSHOT: 'replay' },
     })
   })
@@ -286,7 +286,7 @@ describe('Linux primary graph', () => {
     const web = subject.find(item => item.id === 'web-snapshot')
 
     expect(web).toMatchObject({
-      displayCommand: 'DSH_SNAPSHOT=replay pnpm run test:web:built',
+      displayCommand: 'DSH_SNAPSHOT=replay npm run test:web:built',
       env: { DSH_SNAPSHOT: 'replay' },
       needs: ['built-package-invariants'],
     })

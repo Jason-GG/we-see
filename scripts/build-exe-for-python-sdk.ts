@@ -7,15 +7,14 @@
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync, statSync } from 'node:fs'
-import { chmod, copyFile, cp, lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
+import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 
 const root = resolve(import.meta.dirname, '..')
 
-/** The closure manifest whose dependencies define the executable. */
-const DEPLOY_ROOT_PACKAGE = 'dsh-jsonrpc-agent-pkg'
 /** The closed-runtime app entry inside the deployed closure. */
 const ENTRY_BIN = 'node_modules/@deepseek-ai/dsh-sdk-jsonrpc-demo/lib/packaged-bin.js'
 const OUTPUT_BASENAME = 'dsh-jsonrpc-agent-pkg'
@@ -32,6 +31,60 @@ const PYTHON_NODE_SUBDIR = 'node'
 const DEPLOY_SOURCE_NODE_MODULES = 'python/sdk-runtime/node_modules'
 /** Documentation excluded from the generated runtime directory. */
 const DEPLOY_ONLY_DOCS = ['README.md', 'README.zh.md', 'README.i18n.yaml']
+
+/** Workspace member globs; the root package.json declares the same set. */
+const WORKSPACE_GLOBS = [
+  'vendor/*',
+  'packages/*/*',
+  'apps/*',
+  'examples',
+  'python/sdk-runtime',
+  'native/landlock-run',
+  'native/landlock-run/packages/*',
+] as const
+
+/**
+ * Every workspace member's package name and repository-relative directory.
+ * @returns Map of package name to directory.
+ */
+function workspaceMemberDirs(): Map<string, string> {
+  const members = new Map<string, string>()
+  for (const pattern of WORKSPACE_GLOBS) {
+    for (const path of globSync(`${pattern}/package.json`, { cwd: root })) {
+      const normalized = path.replaceAll('\\', '/')
+      const manifest = JSON.parse(readFileSync(resolve(root, normalized), 'utf8')) as { name?: string }
+      if (manifest.name !== undefined) members.set(manifest.name, dirname(normalized))
+    }
+  }
+  return members
+}
+
+/**
+ * The workspace members the deploy manifest's runtime graph reaches, via
+ * `dependencies` and `optionalDependencies` only. External packages are left
+ * to the registry and the vendored node-pty comes along through
+ * `@deepseek-ai/dsh-subprocess-local`'s ordinary `^1.1.0` range.
+ * @param members - every workspace member by name.
+ * @returns The closure member names, including the deploy root's own members.
+ */
+function runtimeClosure(members: ReadonlyMap<string, string>): Set<string> {
+  const deployManifest = JSON.parse(readFileSync(resolve(root, 'python/sdk-runtime/package.json'), 'utf8')) as {
+    dependencies?: Record<string, string>
+  }
+  const closure = new Set<string>()
+  const visit = (name: string): void => {
+    if (closure.has(name)) return
+    const directory = members.get(name)
+    if (directory === undefined) return
+    closure.add(name)
+    const manifest = JSON.parse(readFileSync(resolve(root, directory, 'package.json'), 'utf8')) as Record<string, Record<string, string>>
+    for (const section of ['dependencies', 'optionalDependencies']) {
+      for (const dependency of Object.keys(manifest[section] ?? {})) visit(dependency)
+    }
+  }
+  for (const name of Object.keys(deployManifest.dependencies ?? {})) visit(name)
+  return closure
+}
 
 /**
  * Whole-tree assets cover Cordis's runtime bare-package imports, which pkg's
@@ -130,7 +183,7 @@ class BuildCli {
   private constructor(
     /** Build targets; defaults to the host platform only. */
     readonly targets: readonly Target[],
-    /** Skip step 1 (`pnpm run build`); lib/ artifacts must already exist. */
+    /** Skip step 1 (`npm run build`); lib/ artifacts must already exist. */
     readonly skipBuild: boolean,
     /** Print every command and config patch instead of executing. */
     readonly dryRun: boolean,
@@ -184,11 +237,11 @@ class BuildCli {
 
   private static usage(): string {
     return [
-      'Usage: pnpm exec tsx scripts/build-exe-for-python-sdk.ts [flags]',
+      'Usage: npm exec tsx scripts/build-exe-for-python-sdk.ts [flags]',
       '',
       '  --targets=<t1,t2,...>  pkg targets, e.g. node24-linux-x64,node24-linux-arm64,node24-macos-arm64.',
       '                         Default: the host platform only (on node24).',
-      '  --skip-build           skip `pnpm run build` (lib/ artifacts must already exist).',
+      '  --skip-build           skip `npm run build` (lib/ artifacts must already exist).',
       '  --dry-run              print every command and config patch without executing.',
       '  --help                 print this help.',
       '',
@@ -198,8 +251,8 @@ class BuildCli {
   }
 }
 
-function pnpmBin(): string {
-  return process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
+function npmBin(): string {
+  return process.platform === 'win32' ? 'npm.cmd' : 'npm'
 }
 
 /**
@@ -228,36 +281,42 @@ class SingleExeBuild {
 
   /** Verify the closure before compiling or packaging. */
   async verifyClosure(): Promise<void> {
-    await this.run('runtime dependency closure', pnpmBin(), ['run', 'verify-runtime-closure'])
+    await this.run('runtime dependency closure', npmBin(), ['run', 'verify-runtime-closure'])
   }
 
   /** Build all package artifacts unless `--skip-build` was passed. */
   async build(): Promise<void> {
     if (this.cli.skipBuild) {
-      console.log('build-exe-for-python-sdk: skipping pnpm run build (--skip-build)')
+      console.log('build-exe-for-python-sdk: skipping npm run build (--skip-build)')
       return
     }
-    await this.run('build', pnpmBin(), ['run', 'build'])
+    await this.run('build', npmBin(), ['run', 'build'])
   }
 
-  /** Clear and deploy the runtime closure into the node carrier. */
+  /**
+   * Clear and stage the runtime closure into the node carrier.
+   *
+   * npm has no `pnpm deploy`, so the closure is staged by packing every
+   * reachable workspace member into a local tarball and installing the deploy
+   * manifest against those tarballs (`file:` deps, overridden for every
+   * transitive member name). That resolves the whole runtime graph to the
+   * built local packages — including the vendored patched node-pty — while
+   * external dependencies come from the registry, and leaves a flat,
+   * symlink-free payload for pkg.
+   */
   async deployStaging(): Promise<void> {
     if (this.staging === root || root.startsWith(this.staging + sep)) {
       throw new Error(`build-exe-for-python-sdk: refusing to clear staging dir ${this.staging}: it contains the repo root.`)
     }
     if (this.cli.dryRun) console.log(`build-exe-for-python-sdk: [dry-run] rm -rf ${this.staging}`)
     else await rm(this.staging, { recursive: true, force: true })
-    await this.run('deploy', pnpmBin(), [
-      '--filter',
-      DEPLOY_ROOT_PACKAGE,
-      'deploy',
-      '--legacy',
-      '--prod',
-      '--config.node-linker=hoisted',
-      '--config.auto-install-peers=false',
-      '--config.link-workspace-packages=true',
-      this.staging,
-    ])
+
+    const tarballDir = await mkdtemp(join(tmpdir(), 'dsh-exe-tarballs-'))
+    try {
+      await this.stageClosure(tarballDir)
+    } finally {
+      await rm(tarballDir, { recursive: true, force: true })
+    }
     await this.restoreLegacyHoists()
     await this.materializeStagedLinks()
     if (this.cli.dryRun) {
@@ -268,10 +327,67 @@ class SingleExeBuild {
   }
 
   /**
-   * Restore direct packages that pnpm's legacy hoister places beside the deploy
-   * source instead of in the target. The runtime manifest supplies every peer,
-   * so package-local node_modules trees are omitted to preserve one flat Cordis
-   * instance and a symlink-free packaged payload.
+   * Pack the runtime closure and install it into the staging directory.
+   * @param tarballDir - temporary directory receiving the packed tarballs.
+   */
+  private async stageClosure(tarballDir: string): Promise<void> {
+    const members = workspaceMemberDirs()
+    const closure = runtimeClosure(members)
+    const tarballs = new Map<string, string>()
+    if (!this.cli.dryRun) {
+      for (const name of [...closure].sort()) {
+        const directory = members.get(name)
+        if (directory === undefined) continue
+        const manifest = JSON.parse(await readFile(resolve(root, directory, 'package.json'), 'utf8')) as { version?: string }
+        await this.run(`pack ${name}`, npmBin(), ['pack', `./${directory}`, '--pack-destination', tarballDir])
+        tarballs.set(name, resolve(tarballDir, `${name.slice(1).replace('/', '-')}-${manifest.version}.tgz`))
+      }
+    }
+    await this.writeDeployManifest(tarballs)
+    await this.run('deploy', npmBin(), [
+      'install',
+      '--prefix',
+      this.staging,
+      '--omit=dev',
+      '--package-lock=false',
+      '--no-audit',
+      '--no-fund',
+    ])
+  }
+
+  /**
+   * Write the deploy manifest that resolves every workspace member to its
+   * packed local tarball.
+   * @param tarballs - workspace member name to packed tarball path.
+   */
+  private async writeDeployManifest(tarballs: Map<string, string>): Promise<void> {
+    const deployManifest = JSON.parse(await readFile(resolve(root, 'python/sdk-runtime/package.json'), 'utf8')) as {
+      name?: string
+      version?: string
+      dependencies?: Record<string, string>
+    }
+    if (this.cli.dryRun) {
+      console.log(`build-exe-for-python-sdk: [dry-run] write ${join(this.staging, 'package.json')} with ${String(tarballs.size)} workspace tarball references`)
+      return
+    }
+    const dependencies: Record<string, string> = {}
+    for (const [name, range] of Object.entries(deployManifest.dependencies ?? {})) {
+      const tarball = tarballs.get(name)
+      dependencies[name] = tarball ?? range
+    }
+    const overrides: Record<string, string> = {}
+    for (const [name, tarball] of tarballs) overrides[name] = `file:${tarball}`
+    await mkdir(this.staging, { recursive: true })
+    await writeFile(
+      join(this.staging, 'package.json'),
+      `${JSON.stringify({ name: deployManifest.name, version: deployManifest.version, private: true, dependencies, overrides }, null, 2)}\n`,
+    )
+  }
+
+  /**
+   * Restore direct dependencies the staged install omits. The deploy manifest
+   * supplies every peer, so package-local node_modules trees are omitted to
+   * preserve one flat Cordis instance and a symlink-free packaged payload.
    */
   private async restoreLegacyHoists(): Promise<void> {
     if (this.cli.dryRun) {
@@ -364,7 +480,7 @@ class SingleExeBuild {
       return
     }
     if (!existsSync(manifestPath)) {
-      throw new Error(`build-exe-for-python-sdk: ${manifestPath} missing — pnpm deploy did not produce a staged package.`)
+      throw new Error(`build-exe-for-python-sdk: ${manifestPath} missing — the deploy install did not produce a staged package.`)
     }
     if (!existsSync(join(this.staging, ENTRY_BIN))) {
       throw new Error(`build-exe-for-python-sdk: ${join(this.staging, ENTRY_BIN)} missing — run without --skip-build so lib/ artifacts exist.`)
@@ -383,7 +499,7 @@ class SingleExeBuild {
     const product = join(this.outDir, `${OUTPUT_BASENAME}-${target.platform}-${target.arch}`)
     await this.prepareNativePty(target)
     if (!this.cli.dryRun) await mkdir(this.outDir, { recursive: true })
-    await this.run(`pkg ${target.spec}`, pnpmBin(), [
+    await this.run(`pkg ${target.spec}`, npmBin(), [
       'dlx',
       PKG_SPEC,
       this.staging,

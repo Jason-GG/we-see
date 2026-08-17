@@ -2,7 +2,8 @@
  * Generate `THIRD_PARTY_NOTICES.md` from the workspace manifests: every
  * external dependency named by a workspace `package.json`, the vendored-package
  * manifest in `vendor/README.md`, the Python `pyproject.toml` files, and the
- * pnpm patch list. License and repository metadata come from the installed
+ * vendored set that `vendor/README.md` carries. License and repository metadata
+ * come from the installed
  * store, so the tree must be installed. `--check` verifies the committed
  * artifact. Tier policy and ownership live in
  * `.agents/notes/implemented/process/2026-07-30-generated-third-party-notices.md`.
@@ -10,7 +11,6 @@
 
 import { existsSync, globSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import * as yaml from 'js-yaml'
 import { parse as parseToml, type TomlTableWithoutBigInt, type TomlValueWithoutBigInt } from 'smol-toml'
 import parseSpdx from 'spdx-expression-parse'
 
@@ -142,11 +142,12 @@ export function manifestPatterns(rootMembers: readonly string[]): string[] {
   ]
 }
 
-/** The `packages:` member globs declared by one pnpm workspace file. */
-function workspaceMembers(rel: string): string[] {
-  const declared = (yaml.load(readFileSync(resolve(root, rel), 'utf8')) as { packages?: unknown }).packages
+/** The workspace member globs declared by the root package.json `workspaces`. */
+function workspaceMembers(): string[] {
+  const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { workspaces?: unknown }
+  const declared = manifest.workspaces
   if (!Array.isArray(declared) || declared.length === 0) {
-    throw new Error(`gen-third-party-notices: ${rel} declares no workspace members; the manifest set cannot be derived.`)
+    throw new Error('gen-third-party-notices: root package.json declares no workspace members; the manifest set cannot be derived.')
   }
   return declared.map(member => String(member))
 }
@@ -159,7 +160,7 @@ function workspaceMembers(rel: string): string[] {
  * would silently push dev-area manifests into the runtime tier.
  */
 function loadWorkspaceManifests(): { manifests: Map<string, Manifest>; names: Set<string> } {
-  const patterns = manifestPatterns(workspaceMembers('pnpm-workspace.yaml'))
+  const patterns = manifestPatterns(workspaceMembers())
   const manifests = new Map<string, Manifest>()
   const names = new Set<string>()
   for (const pattern of patterns) {
@@ -243,53 +244,63 @@ export function claudeDistributionFromManifest(
   return { sdkVersion, claudeCodeVersion, payloads }
 }
 
+/** The install paths npm records for every package, read once from package-lock.json. */
+let lockfileInstallPaths: Map<string, string[]> | undefined
+
 /**
- * Resolve one package's manifest inside a pnpm virtual store. The prefix scan
- * matches ordinary `@scope+name@version` directory names; pnpm 11 truncates
- * long names (a peer-suffixed name past the length limit becomes
- * `<prefix>_<hash>`), so a content scan falls back over the whole store when
- * the prefix misses.
+ * Derive every package's install paths from a lockfile `packages` object.
  *
- * @param virtual - the `.pnpm` virtual store directory to scan.
- * @param name - the external package name, exactly as `node_modules` spells it.
- * @returns the parsed manifest, or `undefined` when neither the prefix match
- *   nor the content scan finds the package's `package.json`.
+ * npm keys every installed package by its node_modules path and usually omits
+ * the `name` field, so the package name is the last path segment.
+ * @param packages - the lockfile's `packages` object.
+ * @returns Map of package name to its recorded install paths.
  */
-export function virtualManifest(virtual: string, name: string): VirtualManifest | undefined {
-  const prefix = `${name.replace('/', '+')}@`
-  const entry = readdirSync(virtual).find(dir => dir.startsWith(prefix))
-  if (entry !== undefined) {
-    return JSON.parse(readFileSync(resolve(virtual, entry, 'node_modules', name, 'package.json'), 'utf8')) as VirtualManifest
+export function installPathsFromLockfile(packages: Record<string, unknown>): Map<string, string[]> {
+  const paths = new Map<string, string[]>()
+  const marker = 'node_modules/'
+  for (const key of Object.keys(packages)) {
+    const at = key.lastIndexOf(marker)
+    if (at < 0) continue
+    const name = key.slice(at + marker.length)
+    if (name === '') continue
+    paths.set(name, [...(paths.get(name) ?? []), key])
   }
-  for (const dir of readdirSync(virtual)) {
-    const candidate = resolve(virtual, dir, 'node_modules', name, 'package.json')
-    if (existsSync(candidate)) {
-      return JSON.parse(readFileSync(candidate, 'utf8')) as VirtualManifest
-    }
-  }
-  return undefined
+  return paths
 }
 
-/** Resolve one installed external package manifest from either pnpm store. */
+function lockfilePaths(): Map<string, string[]> {
+  if (lockfileInstallPaths !== undefined) return lockfileInstallPaths
+  const lockfile = JSON.parse(readFileSync(resolve(root, 'package-lock.json'), 'utf8')) as { packages?: Record<string, unknown> }
+  const paths = installPathsFromLockfile(lockfile.packages ?? {})
+  if (paths.size === 0) {
+    throw new Error('gen-third-party-notices: package-lock.json records no installed packages; run `npm install`.')
+  }
+  lockfileInstallPaths = paths
+  return paths
+}
+
+/**
+ * Resolve one installed external package manifest from its install path.
+ * Prefers the root-hoisted copy; a package confined to a workspace-local
+ * node_modules (npm nests it when a version conflict prevents hoisting) falls
+ * back to the shortest recorded install path.
+ */
 function installedManifest(name: string): VirtualManifest | undefined {
-  let manifest: (Manifest & { license?: string; repository?: string | { url?: string }; homepage?: string }) | undefined
-  // Workspace-local link farms can expose a dependency that is not linked at
-  // the repository root; both are backed by the root workspace's lockfile.
-  for (const store of ['node_modules', 'native/landlock-run/node_modules']) {
-    const direct = resolve(root, store, name, 'package.json')
-    if (existsSync(direct)) {
-      manifest = JSON.parse(readFileSync(direct, 'utf8')) as typeof manifest
-      break
-    }
-    const virtual = resolve(root, store, '.pnpm')
-    if (!existsSync(virtual)) continue
-    manifest = virtualManifest(virtual, name)
-    if (manifest !== undefined) break
-  }
-  return manifest
+  const candidates = (lockfilePaths().get(name) ?? []).slice()
+  if (candidates.length === 0) return undefined
+  candidates.sort((left, right) => {
+    const leftRoot = left.startsWith(`node_modules/${name}`) ? 0 : 1
+    const rightRoot = right.startsWith(`node_modules/${name}`) ? 0 : 1
+    return leftRoot - rightRoot || left.length - right.length
+  })
+  const path = candidates[0]
+  if (path === undefined) return undefined
+  const manifestPath = resolve(root, path, 'package.json')
+  if (!existsSync(manifestPath)) return undefined
+  return JSON.parse(readFileSync(manifestPath, 'utf8')) as VirtualManifest
 }
 
-/** License and repository URL for an installed external package, from the pnpm store. */
+/** License and repository URL for an installed external package. */
 function installedMetadata(name: string): { license: string; repo: string } {
   const override = OVERRIDES[name]
   const manifest = installedManifest(name)
@@ -297,7 +308,7 @@ function installedMetadata(name: string): { license: string; repo: string } {
   const rawRepo = typeof manifest?.repository === 'string' ? manifest.repository : manifest?.repository?.url ?? manifest?.homepage
   const repo = override?.repo ?? normalizeRepo(rawRepo)
   if (license === undefined || repo === undefined) {
-    throw new Error(`gen-third-party-notices: cannot resolve ${license === undefined ? 'license' : 'repository'} for ${name}; run \`pnpm install\`, or add an OVERRIDES entry.`)
+    throw new Error(`gen-third-party-notices: cannot resolve ${license === undefined ? 'license' : 'repository'} for ${name}; run \`npm install\`, or add an OVERRIDES entry.`)
   }
   return { license, repo }
 }
@@ -306,7 +317,7 @@ function collectClaudeDistribution(): ClaudeDistribution {
   const manifest = installedManifest(CLAUDE_AGENT_SDK_PACKAGE)
   if (manifest === undefined) {
     throw new Error(
-      `gen-third-party-notices: cannot resolve ${CLAUDE_AGENT_SDK_PACKAGE}; run \`pnpm install\`.`,
+      `gen-third-party-notices: cannot resolve ${CLAUDE_AGENT_SDK_PACKAGE}; run \`npm install\`.`,
     )
   }
   const distribution = claudeDistributionFromManifest(manifest)
@@ -374,8 +385,8 @@ export function tierExternalDeps(manifests: Map<string, Manifest>, names: Set<st
   for (const [path, manifest] of manifests) {
     const devOnly = DEV_ONLY_AREAS.some(area => (area.endsWith('/') ? path.startsWith(area) : path === area))
     for (const kind of ALL_KINDS) {
-      for (const [dep, range] of Object.entries(manifest[kind] ?? {})) {
-        if (names.has(dep) || range.startsWith('workspace:')) continue
+      for (const [dep] of Object.entries(manifest[kind] ?? {})) {
+        if (names.has(dep)) continue
         const runtime = !devOnly && (RUNTIME_KINDS as readonly string[]).includes(kind)
         tiers.set(dep, (tiers.get(dep) ?? false) || runtime)
       }
@@ -565,12 +576,6 @@ function collectPython(): { name: string; license: string; repo: string; role: s
   return collectPythonDependencies(manifests.map(path => readFileSync(resolve(root, path), 'utf8')))
 }
 
-/** pnpm-patched external packages, from `pnpm-workspace.yaml`. */
-function collectPatched(): { spec: string; patch: string }[] {
-  const workspace = yaml.load(readFileSync(resolve(root, 'pnpm-workspace.yaml'), 'utf8')) as { patchedDependencies?: Record<string, string> }
-  return Object.entries(workspace.patchedDependencies ?? {}).map(([spec, patch]) => ({ spec, patch }))
-}
-
 /** Verify each build-time tool pin still appears in its owning script. */
 function verifyBuildTimePins(): void {
   for (const tool of BUILD_TIME_TOOLS) {
@@ -667,7 +672,6 @@ export function render(): string {
   const devDeps = npm.filter(dep => !dep.runtime)
   const vendored = collectVendored()
   const python = collectPython()
-  const patched = collectPatched()
   const claudeDistribution = runtimeDeps.some(
     dep => dep.name === CLAUDE_AGENT_SDK_PACKAGE,
   )
@@ -684,22 +688,20 @@ export function render(): string {
   if (nonPermissiveRuntime.length > 0) {
     throw new Error(`gen-third-party-notices: runtime ${nonPermissiveRuntime.map(dep => `${dep.name} (${dep.license})`).join(', ')} is not a permissive license; review the distribution terms and record the decision before regenerating.`)
   }
-  const patchedLines = patched.map(({ spec, patch }) => `- \`${spec}\` — [\`${patch}\`](${patch})`)
-
   return `<!-- Generated by scripts/gen-third-party-notices.ts — do not edit by hand.
-     Run \`pnpm run gen-third-party-notices\` to regenerate. -->
+     Run \`npm run gen-third-party-notices\` to regenerate. -->
 
 # Third-Party Notices
 
 DeepSeek Harness is licensed under [MIT](LICENSE). It depends on the third-party software listed below. Each project remains under its own license; nothing in this file changes those terms.
 
-This file lists **direct** dependencies declared by the workspace and the explicitly disclosed official Claude platform payload closure. It is generated from the workspace manifests by \`scripts/gen-third-party-notices.ts\`: a pre-commit hook regenerates it whenever a staged file changes one of its inputs, and \`scripts/gen-third-party-notices.spec.ts\` asserts in the test lane that the committed bytes match. Deleting a manifest runs no hook, so that case is caught by the assertion instead. Run \`pnpm run verify-third-party-notices\` for the standalone check.
+This file lists **direct** dependencies declared by the workspace and the explicitly disclosed official Claude platform payload closure. It is generated from the workspace manifests by \`scripts/gen-third-party-notices.ts\`: a pre-commit hook regenerates it whenever a staged file changes one of its inputs, and \`scripts/gen-third-party-notices.spec.ts\` asserts in the test lane that the committed bytes match. Deleting a manifest runs no hook, so that case is caught by the assertion instead. Run \`npm run verify-third-party-notices\` for the standalone check.
 
-The complete npm transitive closure, including the Landlock launcher workspace, is recorded with exact pinned versions in [\`pnpm-lock.yaml\`](pnpm-lock.yaml) — inspect it with \`pnpm licenses list\`. The Python closure is recorded separately in [\`python/sdk/uv.lock\`](python/sdk/uv.lock).
+The complete npm transitive closure, including the Landlock launcher workspace, is recorded with exact pinned versions in [\`package-lock.json\`](package-lock.json) — inspect it with \`npm ls\`. The Python closure is recorded separately in [\`python/sdk/uv.lock\`](python/sdk/uv.lock).
 
 ## Vendored source (\`vendor/\`)
 
-The Cordis framework and its foundation libraries are source-vendored into this repository rather than consumed from npm, and republished under the \`@deepseek-ai\` scope. All are MIT-licensed; each directory preserves its upstream \`LICENSE\` file. Exact upstream commits and local modifications are recorded in [\`vendor/README.md\`](vendor/README.md).
+The Cordis framework and its foundation libraries are source-vendored into this repository rather than consumed from npm, and republished under the \`@deepseek-ai\` scope; \`node-pty\` is also source-vendored, purely so the patched spawn-helper resolution ships with local installs, and is never published. All are MIT-licensed; each directory preserves its upstream \`LICENSE\` file. Exact upstream commits and local modifications are recorded in [\`vendor/README.md\`](vendor/README.md).
 
 | Package | Upstream name | Upstream | License |
 | --- | --- | --- | --- |
@@ -710,15 +712,11 @@ ${vendored.map(row => `| \`${row.npmName}\` | \`${row.upstreamName}\` | [${row.u
 External packages that a workspace package resolves at runtime. The tier covers every plugin a user can mount from \`cordis.yml\` — not only what the \`dsh\` CLI, Web UI, and Python SDK runtime load by default.
 
 ${renderNpmTable(runtimeDeps)}
-
-pnpm applies local patches to the following packages at install time, so shipped artifacts carry modified copies; each patch file is the complete record of the modification:
-
-${patchedLines.join('\n')}
 ${renderClaudeDistribution(claudeDistribution)}
 
 ## Development-only npm dependencies
 
-External packages **directly declared** only by repository tooling, test infrastructure, the documentation site, the demo leaves, or the native launcher's build workspace. No shipped surface names them itself. A package here may still be pulled in transitively by a runtime dependency — \`pnpm-lock.yaml\` is the authority on the full closure — so this tier records who declares a package, not what a build ultimately bundles.
+External packages **directly declared** only by repository tooling, test infrastructure, the documentation site, the demo leaves, or the native launcher's build workspace. No shipped surface names them itself. A package here may still be pulled in transitively by a runtime dependency — \`package-lock.json\` is the authority on the full closure — so this tier records who declares a package, not what a build ultimately bundles.
 
 ${renderNpmTable(devDeps)}
 ${renderNonPermissiveNote(nonPermissiveDev)}
@@ -761,7 +759,7 @@ function main(): void {
       console.log(`gen-third-party-notices: ${OUT} is up to date.`)
       process.exit(0)
     }
-    console.error(`gen-third-party-notices: ${OUT} is stale. Run \`pnpm run gen-third-party-notices\` and commit ${OUT}.`)
+    console.error(`gen-third-party-notices: ${OUT} is stale. Run \`npm run gen-third-party-notices\` and commit ${OUT}.`)
     process.exit(1)
   }
 

@@ -46,15 +46,15 @@ export function packageDirs() {
 /**
  * Verify one platform package's binaries against its `prebuilds.json`:
  * every declared binary exists, nothing undeclared sits in `bin/`, and each
- * file's ELF `e_machine` matches the package's declared `cpu`. Throws with
+ * file's ELF `e_machine` matches the platform's architecture. Throws with
  * a remediation message on the first mismatch.
  */
 export function verifyPlatformBinaries(packageDir) {
   const manifest = readJson(path.join(packageDir, 'package.json'));
   const prebuilds = readJson(path.join(packageDir, 'prebuilds.json'));
-  const cpu = manifest.cpu?.[0];
-  if (cpu === undefined || !(cpu in E_MACHINE)) {
-    throw new Error(`${manifest.name}: unsupported or missing "cpu" in package.json (expected one of: ${Object.keys(E_MACHINE).join(', ')})`);
+  const cpu = prebuilds.platform.split('-').at(-1);
+  if (!(cpu in E_MACHINE)) {
+    throw new Error(`${manifest.name}: unsupported "platform" in prebuilds.json (expected a ${Object.keys(E_MACHINE).join(' or ')} suffix)`);
   }
 
   for (const binary of prebuilds.binaries) {

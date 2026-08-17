@@ -155,32 +155,32 @@ function concurrencyFromEnv(name: string, fallback: number): number {
   return parsed
 }
 
-function pnpmScript(id: string, script: string, options: Partial<Gate> = {}): Gate {
+function npmScript(id: string, script: string, options: Partial<Gate> = {}): Gate {
   return {
     id,
     label: options.label ?? script,
-    displayCommand: `pnpm run ${script}`,
-    ...pnpmInvocation(['run', script]),
+    displayCommand: `npm run ${script}`,
+    ...npmInvocation(['run', script]),
     ...options,
   }
 }
 
-function pnpmExec(id: string, args: string[], options: Partial<Gate> = {}): Gate {
+function npmExec(id: string, args: string[], options: Partial<Gate> = {}): Gate {
   return {
     id,
-    label: options.label ?? `pnpm exec ${args.join(' ')}`,
-    displayCommand: `pnpm exec ${args.join(' ')}`,
-    ...pnpmInvocation(['exec', ...args]),
+    label: options.label ?? `npm exec ${args.join(' ')}`,
+    displayCommand: `npm exec ${args.join(' ')}`,
+    ...npmInvocation(['exec', ...args]),
     ...options,
   }
 }
 
-function pnpmInvocation(args: string[]): Pick<Gate, 'command' | 'args'> {
+function npmInvocation(args: string[]): Pick<Gate, 'command' | 'args'> {
   const entrypoint = process.env.npm_execpath
   if (entrypoint === undefined || entrypoint === '') {
-    throw new Error('run-gates: npm_execpath is unavailable; invoke the runner through a pnpm package script.')
+    throw new Error('run-gates: npm_execpath is unavailable; invoke the runner through an npm package script.')
   }
-  // Windows cannot spawn the pnpm.cmd shim directly; the JavaScript entrypoint keeps every host shell-free.
+  // Windows cannot spawn the npm.cmd shim directly; the JavaScript entrypoint keeps every host shell-free.
   return { command: process.execPath, args: [entrypoint, ...args] }
 }
 
@@ -200,12 +200,12 @@ export function gatesForMode(selected: Mode): Gate[] {
     case 'ci-lint-contracts-ready':
       return [
         lintGate(),
-        pnpmScript('duplication', 'duplication'),
+        npmScript('duplication', 'duplication'),
       ]
     case 'ci-coverage':
       return coverageGates()
     case 'ci-snapshot':
-      return [pnpmScript('build', 'build'), snapshotGate()]
+      return [npmScript('build', 'build'), snapshotGate()]
     case 'ci-artifacts':
       return ciArtifactGates()
     case 'ci-consumers':
@@ -220,22 +220,22 @@ export function gatesForMode(selected: Mode): Gate[] {
       return nodeCompatGates()
     case 'check-all':
       return [
-        pnpmScript('runtime-closure', 'verify-runtime-closure', { label: 'runtime closure' }),
-        pnpmScript('cordis-config', 'verify-cordis-config', { label: 'Cordis config' }),
-        pnpmScript('client-domain-graph', 'verify-client-domain-graph', { label: 'client domain graph' }),
-        pnpmScript('test', 'test'),
-        pnpmScript('issue-management', 'test:issue-management', { label: 'Issue management policy' }),
-        pnpmScript('duplication', 'duplication'),
+        npmScript('runtime-closure', 'verify-runtime-closure', { label: 'runtime closure' }),
+        npmScript('cordis-config', 'verify-cordis-config', { label: 'Cordis config' }),
+        npmScript('client-domain-graph', 'verify-client-domain-graph', { label: 'client domain graph' }),
+        npmScript('test', 'test'),
+        npmScript('issue-management', 'test:issue-management', { label: 'Issue management policy' }),
+        npmScript('duplication', 'duplication'),
         snapshotGate(),
-        pnpmScript('build', 'build'),
-        pnpmScript('build:web', 'build:web'),
+        npmScript('build', 'build'),
+        npmScript('build:web', 'build:web'),
         ...hygieneLeafGates({ artifactNeeds: ['build'] }),
         ...docSyncLeafGates({
           docTypecheckNeeds: ['build'],
           docTypecheckEnv: { DSH_DOC_TYPECHECK_USE_BUILD_OUTPUT: '1' },
           docTypecheckScript: 'doc-typecheck:contracts-ready',
         }),
-        pnpmScript('module-graph', 'verify-module-graph', { label: 'module graph' }),
+        npmScript('module-graph', 'verify-module-graph', { label: 'module graph' }),
       ]
     case 'doc-sync':
       return docSyncLeafGates()
@@ -244,12 +244,12 @@ export function gatesForMode(selected: Mode): Gate[] {
 
 function ciSharedStaticGates(): Gate[] {
   return [
-    pnpmScript('runtime-closure', 'verify-runtime-closure', { label: 'runtime closure' }),
-    pnpmScript('constraints', 'constraints'),
-    pnpmScript('dsh-package-licenses', 'verify-dsh-package-licenses', { label: 'DSH package licenses' }),
-    pnpmScript('package-invariants', 'verify-package-invariants', { label: 'package invariants' }),
-    pnpmScript('cordis-config', 'verify-cordis-config', { label: 'Cordis config' }),
-    pnpmScript('issue-management', 'test:issue-management', { label: 'Issue management policy' }),
+    npmScript('runtime-closure', 'verify-runtime-closure', { label: 'runtime closure' }),
+    npmScript('constraints', 'constraints'),
+    npmScript('dsh-package-licenses', 'verify-dsh-package-licenses', { label: 'DSH package licenses' }),
+    npmScript('package-invariants', 'verify-package-invariants', { label: 'package invariants' }),
+    npmScript('cordis-config', 'verify-cordis-config', { label: 'Cordis config' }),
+    npmScript('issue-management', 'test:issue-management', { label: 'Issue management policy' }),
   ]
 }
 
@@ -257,9 +257,9 @@ function ciPrimaryGates(): Gate[] {
   return [
     ...ciSharedStaticGates(),
     typertContractsGate(),
-    pnpmScript('typecheck', 'typecheck:contracts-ready', { needs: ['typert-contracts'] }),
+    npmScript('typecheck', 'typecheck:contracts-ready', { needs: ['typert-contracts'] }),
     lintGate({ needs: ['typert-contracts'] }),
-    pnpmScript('duplication', 'duplication'),
+    npmScript('duplication', 'duplication'),
     ...coverageGates(),
     ...nodeCompatSmokeGates(),
     snapshotGate(),
@@ -267,14 +267,14 @@ function ciPrimaryGates(): Gate[] {
       docTypecheckNeeds: ['typert-contracts'],
       docTypecheckScript: 'doc-typecheck:contracts-ready',
     }),
-    pnpmScript('module-graph', 'verify-module-graph', { label: 'module graph' }),
-    pnpmScript('knip', 'knip'),
+    npmScript('module-graph', 'verify-module-graph', { label: 'module graph' }),
+    npmScript('knip', 'knip'),
     // The prepared typecheck and build both drive Client tsc, while build also
     // repeats the Host contract pass. Wait for all three consumers so build
     // neither races tsbuildinfo nor replaces declarations while they are read.
-    pnpmScript('build', 'build', { needs: ['typecheck', 'lint', 'doc-typecheck'] }),
-    pnpmScript('publint', 'publint', { needs: ['build'] }),
-    pnpmScript('node-next-types', 'verify-node-next-types', {
+    npmScript('build', 'build', { needs: ['typecheck', 'lint', 'doc-typecheck'] }),
+    npmScript('publint', 'publint', { needs: ['build'] }),
+    npmScript('node-next-types', 'verify-node-next-types', {
       label: 'node-next types',
       needs: ['build'],
     }),
@@ -286,16 +286,16 @@ function ciPrimaryGates(): Gate[] {
 function nodeCompatGates(): Gate[] {
   const typecheck = flagEnabled('DSH_NODE_COMPAT_SKIP_TYPECHECK')
     ? []
-    : [pnpmScript('typecheck', 'typecheck')]
+    : [npmScript('typecheck', 'typecheck')]
   if (runningNodeMajor() !== 22) {
     return [...typecheck, ...nodeCompatSmokeGates()]
   }
   return [
     ...typecheck,
-    pnpmScript('build', 'build', {
+    npmScript('build', 'build', {
       ...typecheck.length === 0 ? {} : { needs: ['typecheck'] },
     }),
-    pnpmScript('build:web', 'build:web', {
+    npmScript('build:web', 'build:web', {
       label: 'Web frontend build',
       needs: ['build'],
     }),
@@ -305,22 +305,22 @@ function nodeCompatGates(): Gate[] {
 
 function nodeCompatSmokeGates(options: { cliSmoke?: boolean } = {}): Gate[] {
   const gates: Gate[] = [
-    pnpmExec('source-worker-smoke', [
+    npmExec('source-worker-smoke', [
       'vitest',
       'run',
       'packages/workflow/workflow-worker-thread/tests/source-worker.compat.spec.ts',
     ], { label: 'source worker smoke' }),
-    pnpmExec('jsonl-zstd-smoke', [
+    npmExec('jsonl-zstd-smoke', [
       'vitest',
       'run',
       'packages/session/session-persistence-jsonl/tests/zstd.compat.spec.ts',
     ], { label: 'JSONL Zstandard smoke' }),
-    pnpmExec('dsh-source-launch-smoke', [
+    npmExec('dsh-source-launch-smoke', [
       'vitest',
       'run',
       'apps/cli/tests/source-launch.compat.spec.ts',
     ], { label: 'dsh source-launch smoke' }),
-    pnpmExec('vitest-jsdom-smoke', [
+    npmExec('vitest-jsdom-smoke', [
       'vitest',
       'run',
       'scripts/vitest-environment.compat.spec.ts',
@@ -328,7 +328,7 @@ function nodeCompatSmokeGates(options: { cliSmoke?: boolean } = {}): Gate[] {
   ]
   if (options.cliSmoke) {
     gates.push(
-      pnpmExec('cli-lazy-search-startup-smoke', [
+      npmExec('cli-lazy-search-startup-smoke', [
         'vitest',
         'run',
         'apps/cli/tests/lazy-search-startup.compat.spec.ts',
@@ -354,7 +354,7 @@ function runningNodeMajor(): number {
 function ciStaticGates(options: { ownsBuild: boolean }): Gate[] {
   return [
     ...ciSharedStaticGates(),
-    ...options.ownsBuild ? [pnpmScript('build', 'build')] : [],
+    ...options.ownsBuild ? [npmScript('build', 'build')] : [],
     ...docSyncLeafGates({
       includeDocTypecheck: options.ownsBuild,
       ...options.ownsBuild
@@ -366,16 +366,16 @@ function ciStaticGates(options: { ownsBuild: boolean }): Gate[] {
         : {},
       docsBuildScript: 'docs:build:mpa',
     }),
-    pnpmScript('module-graph', 'verify-module-graph', { label: 'module graph' }),
-    pnpmScript('knip', 'knip'),
+    npmScript('module-graph', 'verify-module-graph', { label: 'module graph' }),
+    npmScript('knip', 'knip'),
   ]
 }
 
 function ciArtifactGates(): Gate[] {
   return [
-    pnpmScript('build', 'build'),
-    pnpmScript('publint', 'publint', { needs: ['build'] }),
-    pnpmScript('node-next-types', 'verify-node-next-types', {
+    npmScript('build', 'build'),
+    npmScript('publint', 'publint', { needs: ['build'] }),
+    npmScript('node-next-types', 'verify-node-next-types', {
       label: 'node-next types',
       needs: ['build'],
     }),
@@ -388,21 +388,21 @@ function ciConsumerGates(): Gate[] {
   const builtTree = ['build']
   const validatedBuild = ['built-package-invariants']
   return [
-    pnpmScript('build', 'build'),
-    pnpmScript('node-compat', 'check:node-compat', { label: 'Node compatibility' }),
-    pnpmScript('publint', 'publint', { needs: builtTree }),
+    npmScript('build', 'build'),
+    npmScript('node-compat', 'check:node-compat', { label: 'Node compatibility' }),
+    npmScript('publint', 'publint', { needs: builtTree }),
     builtPackageInvariantsGate(['publint']),
-    pnpmScript('lint-and-duplication', 'check:ci:lint:contracts-ready', {
+    npmScript('lint-and-duplication', 'check:ci:lint:contracts-ready', {
       label: 'lint and duplication',
       needs: validatedBuild,
     }),
     snapshotGate(validatedBuild),
     webSnapshotGate(validatedBuild),
-    pnpmScript('doc-typecheck', 'doc-typecheck:contracts-ready', {
+    npmScript('doc-typecheck', 'doc-typecheck:contracts-ready', {
       needs: validatedBuild,
       env: { DSH_DOC_TYPECHECK_USE_BUILD_OUTPUT: '1' },
     }),
-    pnpmScript('node-next-types', 'verify-node-next-types', {
+    npmScript('node-next-types', 'verify-node-next-types', {
       label: 'node-next types',
       needs: validatedBuild,
     }),
@@ -411,9 +411,9 @@ function ciConsumerGates(): Gate[] {
 }
 
 function webSnapshotGate(needs: string[]): Gate {
-  return pnpmScript('web-snapshot', 'test:web:built', {
+  return npmScript('web-snapshot', 'test:web:built', {
     label: 'web browser snapshot',
-    displayCommand: 'DSH_SNAPSHOT=replay pnpm run test:web:built',
+    displayCommand: 'DSH_SNAPSHOT=replay npm run test:web:built',
     env: { DSH_SNAPSHOT: 'replay' },
     needs,
   })
@@ -421,8 +421,8 @@ function webSnapshotGate(needs: string[]): Gate {
 
 function ciWindowsBlockingGates(): Gate[] {
   return [
-    pnpmScript('windows-build', 'build', { label: 'build' }),
-    pnpmScript('windows-site', 'docs:build', { label: 'production site' }),
+    npmScript('windows-build', 'build', { label: 'build' }),
+    npmScript('windows-site', 'docs:build', { label: 'production site' }),
   ]
 }
 
@@ -433,8 +433,8 @@ function ciWindowsCompleteGates(): Gate[] {
     .filter(gate => gate.id !== 'build' && gate.id !== 'docs-site-build')
     .map(gate => ({ ...gate, allowFailure: true }))
   return [
-    pnpmScript('build', 'build'),
-    pnpmScript('windows-site', 'docs:build', { label: 'production site' }),
+    npmScript('build', 'build'),
+    npmScript('windows-site', 'docs:build', { label: 'production site' }),
     ...coverageGates(),
     ...observational,
   ]
@@ -444,9 +444,9 @@ function ciWindowsObservationalGates(): Gate[] {
   return [
     ...ciStaticGates({ ownsBuild: true }),
     // Linux owns required lint and snapshots; Windows omits those duplicates.
-    pnpmScript('duplication', 'duplication'),
-    pnpmScript('publint', 'publint', { needs: ['build'] }),
-    pnpmScript('node-next-types', 'verify-node-next-types', {
+    npmScript('duplication', 'duplication'),
+    npmScript('publint', 'publint', { needs: ['build'] }),
+    npmScript('node-next-types', 'verify-node-next-types', {
       label: 'node-next types',
       needs: ['build'],
     }),
@@ -456,16 +456,16 @@ function ciWindowsObservationalGates(): Gate[] {
 }
 
 function typertContractsGate(): Gate {
-  return pnpmScript('typert-contracts', 'build:lib:host', { label: 'Typert contracts' })
+  return npmScript('typert-contracts', 'build:lib:host', { label: 'Typert contracts' })
 }
 
 function lintGate(options: { needs?: string[] } = {}): Gate {
   const raw = process.env.DSH_OXLINT_THREADS
   const script = 'lint:contracts-ready'
-  return pnpmScript('lint', script, {
+  return npmScript('lint', script, {
     ...raw === undefined || raw === ''
       ? {}
-      : { displayCommand: `DSH_OXLINT_THREADS=${raw} pnpm run ${script}` },
+      : { displayCommand: `DSH_OXLINT_THREADS=${raw} npm run ${script}` },
     ...options.needs === undefined ? {} : { needs: options.needs },
   })
 }
@@ -497,7 +497,7 @@ function coverageWorkerArgs(): { instrumented: string[]; exempt: string[] } {
 function coverageGates(): Gate[] {
   const workers = coverageWorkerArgs()
   return [
-    pnpmExec('coverage', [
+    npmExec('coverage', [
       'vitest',
       'run',
       '--coverage',
@@ -506,7 +506,7 @@ function coverageGates(): Gate[] {
       label: 'test:coverage',
       env: { [COVERAGE_EXEMPT_ENV]: '1' },
     }),
-    pnpmExec('coverage-exempt-heavy', [
+    npmExec('coverage-exempt-heavy', [
       'vitest',
       'run',
       ...coverageExemptHeavySuites.map(suite => suite.filter),
@@ -521,14 +521,14 @@ function coverageGates(): Gate[] {
 // plugins via real exports); script snapshots execute their real source entry path.
 // Callers wait either on `build` or on a validation gate that transitively owns that build.
 function snapshotGate(needs: string[] = ['build']): Gate {
-  return pnpmScript('snapshot', 'test:snapshot', {
+  return npmScript('snapshot', 'test:snapshot', {
     env: { DSH_EXAMPLE_MODE: 'lib' },
     needs,
   })
 }
 
 function builtPackageInvariantsGate(needs?: string[]): Gate {
-  return pnpmScript('built-package-invariants', 'verify-built-package-invariants', {
+  return npmScript('built-package-invariants', 'verify-built-package-invariants', {
     label: 'built package invariants',
     ...needs === undefined ? {} : { needs },
   })
@@ -554,14 +554,14 @@ function flagEnabled(envName: string): boolean {
 function hygieneLeafGates(options: { artifactNeeds?: string[] } = {}): Gate[] {
   const artifactOptions = options.artifactNeeds === undefined ? {} : { needs: options.artifactNeeds }
   return [
-    pnpmScript('rescope-vendor', 'rescope-vendor:check', { label: 'vendor rescope' }),
-    pnpmScript('knip', 'knip'),
-    pnpmScript('publint', 'publint', artifactOptions),
-    pnpmScript('constraints', 'constraints'),
-    pnpmScript('dsh-package-licenses', 'verify-dsh-package-licenses', { label: 'DSH package licenses' }),
-    pnpmScript('package-invariants', 'verify-package-invariants', { label: 'package invariants' }),
+    npmScript('rescope-vendor', 'rescope-vendor:check', { label: 'vendor rescope' }),
+    npmScript('knip', 'knip'),
+    npmScript('publint', 'publint', artifactOptions),
+    npmScript('constraints', 'constraints'),
+    npmScript('dsh-package-licenses', 'verify-dsh-package-licenses', { label: 'DSH package licenses' }),
+    npmScript('package-invariants', 'verify-package-invariants', { label: 'package invariants' }),
     builtPackageInvariantsGate(options.artifactNeeds),
-    pnpmScript('node-next-types', 'verify-node-next-types', {
+    npmScript('node-next-types', 'verify-node-next-types', {
       label: 'node-next types',
       ...artifactOptions,
     }),
@@ -581,42 +581,42 @@ function docSyncLeafGates(options: {
   return [
     ...options.includeDocTypecheck === false
       ? []
-      : [pnpmScript('doc-typecheck', options.docTypecheckScript ?? 'doc-typecheck', docTypecheckOptions)],
-    pnpmScript('cordis-catalog', 'verify-cordis-catalog', { label: 'cordis catalog' }),
-    pnpmScript('client-catalog', 'verify-client-catalog', { label: 'client catalog' }),
-    pnpmScript('export-jsdoc', 'verify-export-jsdoc', { label: 'export jsdoc' }),
-    pnpmScript('tool-catalog', 'verify-tool-catalog', { label: 'tool catalog' }),
-    pnpmScript('config-catalog', 'verify-config-catalog', { label: 'config catalog' }),
-    pnpmScript('persistence-catalog', 'verify-persistence-catalog', { label: 'persistence catalog' }),
-    pnpmScript('doc-graphs', 'verify-doc-graphs', { label: 'doc graphs' }),
-    pnpmScript('scoped-events', 'verify-scoped-events', { label: 'scoped events' }),
-    pnpmScript('markdown-wrap', 'verify-md-wrap', { label: 'markdown wrap' }),
-    pnpmScript('markdown-links', 'verify-md-links', { label: 'markdown links' }),
-    pnpmScript('public-repository-links', 'verify-public-repository-links', { label: 'public repository links' }),
-    pnpmScript('doc-refs', 'verify-doc-refs', { label: 'doc refs' }),
-    pnpmScript('package-paths', 'verify-package-paths', { label: 'package paths' }),
-    pnpmScript('config-source-ownership', 'verify-config-source-ownership', { label: 'config source ownership' }),
-    pnpmScript('package-readme-model-experience', 'verify-package-readme-model-experience', { label: 'package README model experience' }),
-    pnpmScript('mermaid', 'verify-mermaid'),
-    pnpmScript('agent-note-classification', 'verify-agent-note-classification', { label: 'agent note classification' }),
-    pnpmScript('agent-note-format', 'verify-agent-note-format', { label: 'agent note format' }),
-    pnpmScript('archived-agent-notes', 'verify-archived-agent-notes', { label: 'archived agent notes' }),
-    pnpmScript('type-equivalence', 'verify-type-equiv', { label: 'type equivalence' }),
-    pnpmScript('skill-invocation-metadata', 'verify-skill-invocation-metadata', { label: 'skill invocation metadata' }),
-    pnpmScript('translation-prompt', 'verify-translation-prompt', { label: 'translation prompt' }),
-    pnpmScript('translation-pairing', 'verify-translation-pairing', { label: 'translation pairing' }),
-    pnpmScript('doc-budgets', 'verify-doc-budgets', { label: 'doc budgets' }),
-    pnpmExec('docs-site-projection', ['vitest', 'run', 'scripts/project-doc-site.spec.ts', 'scripts/verify-doc-site-fragments.spec.ts'], {
+      : [npmScript('doc-typecheck', options.docTypecheckScript ?? 'doc-typecheck', docTypecheckOptions)],
+    npmScript('cordis-catalog', 'verify-cordis-catalog', { label: 'cordis catalog' }),
+    npmScript('client-catalog', 'verify-client-catalog', { label: 'client catalog' }),
+    npmScript('export-jsdoc', 'verify-export-jsdoc', { label: 'export jsdoc' }),
+    npmScript('tool-catalog', 'verify-tool-catalog', { label: 'tool catalog' }),
+    npmScript('config-catalog', 'verify-config-catalog', { label: 'config catalog' }),
+    npmScript('persistence-catalog', 'verify-persistence-catalog', { label: 'persistence catalog' }),
+    npmScript('doc-graphs', 'verify-doc-graphs', { label: 'doc graphs' }),
+    npmScript('scoped-events', 'verify-scoped-events', { label: 'scoped events' }),
+    npmScript('markdown-wrap', 'verify-md-wrap', { label: 'markdown wrap' }),
+    npmScript('markdown-links', 'verify-md-links', { label: 'markdown links' }),
+    npmScript('public-repository-links', 'verify-public-repository-links', { label: 'public repository links' }),
+    npmScript('doc-refs', 'verify-doc-refs', { label: 'doc refs' }),
+    npmScript('package-paths', 'verify-package-paths', { label: 'package paths' }),
+    npmScript('config-source-ownership', 'verify-config-source-ownership', { label: 'config source ownership' }),
+    npmScript('package-readme-model-experience', 'verify-package-readme-model-experience', { label: 'package README model experience' }),
+    npmScript('mermaid', 'verify-mermaid'),
+    npmScript('agent-note-classification', 'verify-agent-note-classification', { label: 'agent note classification' }),
+    npmScript('agent-note-format', 'verify-agent-note-format', { label: 'agent note format' }),
+    npmScript('archived-agent-notes', 'verify-archived-agent-notes', { label: 'archived agent notes' }),
+    npmScript('type-equivalence', 'verify-type-equiv', { label: 'type equivalence' }),
+    npmScript('skill-invocation-metadata', 'verify-skill-invocation-metadata', { label: 'skill invocation metadata' }),
+    npmScript('translation-prompt', 'verify-translation-prompt', { label: 'translation prompt' }),
+    npmScript('translation-pairing', 'verify-translation-pairing', { label: 'translation pairing' }),
+    npmScript('doc-budgets', 'verify-doc-budgets', { label: 'doc budgets' }),
+    npmExec('docs-site-projection', ['vitest', 'run', 'scripts/project-doc-site.spec.ts', 'scripts/verify-doc-site-fragments.spec.ts'], {
       label: 'documentation site checks',
     }),
     // Keep the VitePress build itself in one gate because projection rewrites website/.generated.
-    pnpmScript('docs-site-build', options.docsBuildScript ?? 'docs:build', { label: 'documentation build' }),
-    pnpmScript('package-readme-limitations', 'verify-package-readme-limitations', { label: 'package README limitations' }),
+    npmScript('docs-site-build', options.docsBuildScript ?? 'docs:build', { label: 'documentation build' }),
+    npmScript('package-readme-limitations', 'verify-package-readme-limitations', { label: 'package README limitations' }),
   ]
 }
 
 function builtBinSmokeGate(needs: string[] = ['build']): Gate {
-  return pnpmExec('built-bin-smoke', [
+  return npmExec('built-bin-smoke', [
     'vitest',
     'run',
     '--config',

@@ -234,7 +234,10 @@ class DshFamily extends ReleaseFamily {
 /** `vendor/*`: every package keeps its own version line, so every package has its own tag. */
 class VendorFamily extends ReleaseFamily {
   readonly id = 'vendor'
-  readonly patterns = ['vendor/*/package.json'] as const
+  // node-pty is vendored only so local installs resolve the patched source; it
+  // stays private and out of the release set, whose members must all be
+  // publishable `@deepseek-ai/*` packages.
+  readonly patterns = ['vendor/*/package.json', '!vendor/node-pty/package.json'] as const
   readonly tagPrefix = 'vendor-'
 
   /**
@@ -266,7 +269,7 @@ class VendorFamily extends ReleaseFamily {
    * export `./src/*` for source navigation, so dropping `src` would publish a
    * package whose export map points at absent files. What must hold instead is
    * that every path the manifest selects is present, which `files` already
-   * decides and `pnpm pack` already enforces.
+   * decides and `npm pack` already enforces.
    * @param member - the packed member.
    * @param files - every path inside its tarball.
    */
@@ -298,7 +301,7 @@ export function releaseFamily(id: string): ReleaseFamily {
 }
 
 /**
- * The npm tarball filename `pnpm pack` writes for a member.
+ * The npm tarball filename `npm pack` writes for a member.
  * @param member - the packed member.
  * @returns The tarball filename.
  */

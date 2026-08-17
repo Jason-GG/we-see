@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { tmpdir } from 'node:os'
+import { readdirSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   CLAUDE_AGENT_SDK_PACKAGE,
   claudeDistributionFromManifest,
   collectPythonDependencies,
+  installPathsFromLockfile,
   isOwnerAuthorizedRuntime,
   isPermissive,
   type Manifest,
@@ -14,7 +14,6 @@ import {
   parseVendoredRows,
   render,
   tierExternalDeps,
-  virtualManifest,
 } from './gen-third-party-notices.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -27,7 +26,7 @@ describe('THIRD_PARTY_NOTICES.md', () => {
   it('matches what the generator produces from the current manifests', () => {
     const generated = render()
     expect(generated).toContain('It depends on the third-party software listed below.')
-    expect(readFileSync(resolve(root, 'THIRD_PARTY_NOTICES.md'), 'utf8'), 'stale notices — run `pnpm run gen-third-party-notices`').toBe(generated)
+    expect(readFileSync(resolve(root, 'THIRD_PARTY_NOTICES.md'), 'utf8'), 'stale notices — run `npm run gen-third-party-notices`').toBe(generated)
   })
 })
 
@@ -79,53 +78,29 @@ describe('tierExternalDeps', () => {
   })
 })
 
-describe('virtualManifest', () => {
-  it('resolves a manifest from an ordinary prefix-matching store directory', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-notices-prefix-'))
-    try {
-      const name = '@scope/pkg'
-      const version = '1.0.0'
-      const store = join(root, 'store')
-      const manifestDir = join(store, `${name.replace('/', '+')}@${version}`, 'node_modules', name)
-      mkdirSync(manifestDir, { recursive: true })
-      writeFileSync(join(manifestDir, 'package.json'), JSON.stringify({ name, version, license: 'MIT' }))
-
-      expect(virtualManifest(store, name)).toMatchObject({ name, version, license: 'MIT' })
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
+describe('installPathsFromLockfile', () => {
+  it('derives the package name from the hoisted node_modules key', () => {
+    const paths = installPathsFromLockfile({
+      'node_modules/@scope/pkg': {},
+      'node_modules/plain-pkg': {},
+    })
+    expect(paths.get('@scope/pkg')).toEqual(['node_modules/@scope/pkg'])
+    expect(paths.get('plain-pkg')).toEqual(['node_modules/plain-pkg'])
   })
 
-  it('falls back to a content scan when pnpm 11 truncates the store directory name', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-notices-truncated-'))
-    try {
-      const name = '@scope/pkg'
-      const version = '2.0.0'
-      const store = join(root, 'store')
-      // The truncated name no longer starts with `@scope+pkg@`, so only the
-      // whole-store content scan can find the package.
-      const manifestDir = join(store, '@scope+pkg_9f1c2d3e4a5b6c7d8e9f0a1b2c3d4e5f', 'node_modules', name)
-      mkdirSync(manifestDir, { recursive: true })
-      writeFileSync(join(manifestDir, 'package.json'), JSON.stringify({ name, version, license: 'Apache-2.0' }))
-
-      expect(virtualManifest(store, name)).toMatchObject({ name, version, license: 'Apache-2.0' })
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
+  it('collects every install path when npm nests a conflicting version', () => {
+    const paths = installPathsFromLockfile({
+      'node_modules/pkg': {},
+      'apps/web/node_modules/pkg': {},
+      'vendor/node-pty': {},
+    })
+    expect(paths.get('pkg')).toEqual(['node_modules/pkg', 'apps/web/node_modules/pkg'])
+    // A workspace member key (no node_modules segment) is not an install path.
+    expect(paths.has('node-pty')).toBe(false)
   })
 
-  it('returns undefined when neither the prefix nor the content scan finds the package', () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-notices-miss-'))
-    try {
-      const store = join(root, 'store')
-      const other = join(store, 'other-pkg@1.0.0', 'node_modules', 'other-pkg')
-      mkdirSync(other, { recursive: true })
-      writeFileSync(join(other, 'package.json'), JSON.stringify({ name: 'other-pkg', version: '1.0.0' }))
-
-      expect(virtualManifest(store, '@scope/missing')).toBeUndefined()
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
+  it('yields nothing for a lockfile with no installed packages', () => {
+    expect(installPathsFromLockfile({})).toEqual(new Map())
   })
 })
 

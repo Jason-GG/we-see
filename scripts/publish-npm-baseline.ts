@@ -19,6 +19,7 @@ import { createInterface } from 'node:readline/promises'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { validateTarballPayload } from './publication-payload.ts'
+import { substituteWorkspaceRanges, workspaceMemberVersions } from './release/workspace-versions.ts'
 
 const DEFAULT_REGISTRY = 'https://registry.npm.harnessment.com'
 const DEFAULT_OUTPUT_DIRECTORY = '.artifacts/npm-baseline'
@@ -26,6 +27,7 @@ const PACKAGE_PATTERNS = [
   'vendor/*/package.json',
   'packages/*/*/package.json',
   'apps/*/package.json',
+  '!vendor/node-pty/package.json',
 ] as const
 const DEPENDENCY_SECTIONS = [
   'dependencies',
@@ -283,12 +285,14 @@ class WorkspacePackageSet {
 
   stage(root: string, releaseVersion: string): void {
     const internalNames = new Set(this.packages.map(pkg => pkg.name))
+    const versions = workspaceMemberVersions(root)
     for (const target of this.packages) {
       const manifestPath = resolve(root, target.directory, 'package.json')
       const manifest = readObject(manifestPath)
       manifest.version = releaseVersion
       delete manifest.private
       stageInternalDependencies(manifest, internalNames, releaseVersion, manifestPath)
+      substituteWorkspaceRanges(manifest, versions)
       writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
     }
   }
@@ -329,8 +333,8 @@ class ReleaseBundle {
           throw new Error(`${tarball} has version ${artifact.version}; expected ${version}`)
         }
         if (artifact.private === true) throw new Error(`${tarball} is still private`)
-        if (containsWorkspaceProtocol(artifact.manifest)) {
-          throw new Error(`${tarball} still contains a workspace: dependency`)
+        if (containsStarRange(artifact.manifest)) {
+          throw new Error(`${tarball} still contains an unresolved '*' dependency`)
         }
         validateInternalDependencyPins(artifact.manifest, internalNames, version, tarball)
         return packedPackage(artifact.name, resolve(directory, tarball), expected.origin)
@@ -405,8 +409,8 @@ class ReleaseBundle {
         throw new Error(`tarball identity mismatch: ${pkg.tarball}`)
       }
       if (artifact.private === true) throw new Error(`${pkg.tarball} is still private`)
-      if (containsWorkspaceProtocol(artifact.manifest)) {
-        throw new Error(`${pkg.tarball} still contains a workspace: dependency`)
+      if (containsStarRange(artifact.manifest)) {
+        throw new Error(`${pkg.tarball} still contains an unresolved '*' dependency`)
       }
       validateInternalDependencyPins(
         artifact.manifest,
@@ -555,8 +559,8 @@ class BaselinePackager {
       }
 
       console.log(`publish-npm-baseline: installing detached worktree ${plan.shortCommit}`)
-      this.runner.run('pnpm', ['install', '--frozen-lockfile'], worktree.path)
-      this.runner.run('pnpm', ['run', 'constraints'], worktree.path)
+      this.runner.run('npm', ['ci', '--no-audit', '--no-fund'], worktree.path)
+      this.runner.run('npm', ['run', 'constraints'], worktree.path)
       packageSet.stage(worktree.path, plan.version)
       mkdirSync(artifactDirectory, { recursive: true })
       createdArtifactDirectory = true
@@ -564,16 +568,14 @@ class BaselinePackager {
       console.log(
         `publish-npm-baseline: building ${packageSet.packages.length} packages as ${plan.version}`,
       )
-      this.runner.run('pnpm', ['run', 'build'], worktree.path)
-      this.runner.run('pnpm', ['run', 'publint'], worktree.path)
-      this.runner.run('pnpm', ['run', 'verify-built-package-invariants'], worktree.path)
-      this.runner.run('pnpm', [
-        '--filter', './vendor/**',
-        '--filter', './packages/**',
-        '--filter', './apps/**',
-        '--recursive',
+      this.runner.run('npm', ['run', 'build'], worktree.path)
+      this.runner.run('npm', ['run', 'publint'], worktree.path)
+      this.runner.run('npm', ['run', 'verify-built-package-invariants'], worktree.path)
+      this.runner.run('npm', [
         'pack',
-        '--pack-destination', artifactDirectory,
+        ...packageSet.packages.map(pkg => `./${pkg.directory}`),
+        '--pack-destination',
+        artifactDirectory,
       ], worktree.path)
 
       const bundle = ReleaseBundle.create(
@@ -591,9 +593,7 @@ class BaselinePackager {
       console.log(`  version:  ${bundle.manifest.version}`)
       console.log(`  dist-tag: ${bundle.manifest.distTag}`)
       console.log(`  manifest: ${resolve(bundle.directory, RELEASE_MANIFEST_NAME)}`)
-      console.log('  publish:  ' + formatCopyableCommand('pnpm', [
-        '--dir',
-        this.repositoryRoot,
+      console.log('  publish:  ' + formatCopyableCommand('npm', [
         'exec',
         'tsx',
         resolve(this.repositoryRoot, 'scripts/publish-npm-baseline.ts'),
@@ -817,10 +817,15 @@ function parsePackedPackage(value: unknown, index: number): PackedPackage {
   }
 }
 
-function containsWorkspaceProtocol(value: unknown): boolean {
-  if (typeof value === 'string') return value.startsWith('workspace:')
-  if (Array.isArray(value)) return value.some(containsWorkspaceProtocol)
-  return isRecord(value) && Object.values(value).some(containsWorkspaceProtocol)
+function containsStarRange(manifest: Record<string, unknown>): boolean {
+  for (const section of DEPENDENCY_SECTIONS) {
+    const dependencies = manifest[section]
+    if (!isRecord(dependencies)) continue
+    for (const range of Object.values(dependencies)) {
+      if (range === '*') return true
+    }
+  }
+  return false
 }
 
 function stageInternalDependencies(

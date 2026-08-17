@@ -11,8 +11,8 @@ on:
       - '.github/workflows/landlock-run-release.yml'
       - 'native/landlock-run/**'
       - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
+      - 'package-lock.json'
+      - 'package.json'
   push:
     branches: [master]
     paths:
@@ -20,8 +20,8 @@ on:
       - '.github/workflows/landlock-run-release.yml'
       - 'native/landlock-run/**'
       - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
+      - 'package-lock.json'
+      - 'package.json'
   workflow_dispatch:
 
 concurrency:
@@ -62,18 +62,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: package.json
-
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+          cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
-        run: pnpm install --filter @deepseek-ai/node-addon-landlock-run-workspace... --frozen-lockfile
+        working-directory: ${{ github.workspace }}
+        run: npm ci
 
       - name: Install musl toolchain
         run: |
@@ -81,13 +78,13 @@ jobs:
           sudo apt-get install -yq musl-tools
 
       - name: Build TypeScript
-        run: pnpm build:ts
+        run: npm run build:ts
 
       - name: Typecheck
-        run: pnpm typecheck
+        run: npm run typecheck
 
       - name: Build native binaries (this architecture is the builder of record)
-        run: pnpm build:native
+        run: npm run build:native
 
       - name: Entry tests (keyless)
         run: node ./test/entry.test.js
@@ -113,24 +110,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: package.json
-
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+          cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
-        run: pnpm install --filter @deepseek-ai/node-addon-landlock-run-workspace... --frozen-lockfile
+        working-directory: ${{ github.workspace }}
+        run: npm ci
 
       - name: Build TypeScript
-        run: pnpm build:ts
+        run: npm run build:ts
 
       - name: Typecheck
-        run: pnpm typecheck
+        run: npm run typecheck
 
       - name: Entry tests (keyless)
         run: node ./test/entry.test.js

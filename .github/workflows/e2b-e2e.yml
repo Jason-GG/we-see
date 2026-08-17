@@ -21,15 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: pnpm/action-setup@v4
-
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: pnpm
+          cache: npm
 
       - name: Install (immutable)
-        run: pnpm install --frozen-lockfile
+        run: npm ci
 
       # The tests self-skip locally when the credential is absent. A manually
       # dispatched run must fail instead of reporting an all-skipped green.
@@ -46,7 +44,7 @@ jobs:
 
       # The Loader smoke runs package exports under plain Node in lib mode.
       - name: Build (lib for the E2B Loader smoke)
-        run: pnpm run build
+        run: npm run build
 
       - name: E2B tests (live sandbox)
         env:
@@ -54,5 +52,5 @@ jobs:
           DSH_E2E_MAX_WORKERS: '1'
           DSH_EXAMPLE_MODE: lib
         run: >-
-          pnpm exec vitest run --config vitest.e2e.config.ts
+          npm exec vitest run --config vitest.e2e.config.ts
           packages/e2b/e2b/tests/composition.e2e.ts
